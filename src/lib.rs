@@ -104,3 +104,24 @@ impl Plugin for WasmPlugin {
 }
 
 xm_plugin_api::export_plugin!(WasmPlugin);
+
+#[cfg(test)]
+mod tests {
+    use xm_plugin_api::{LanguageContribution, Manifest};
+
+    #[test]
+    fn a_script_of_tests_is_coloured_and_commented_out_as_wat() {
+        let manifest = Manifest::parse(include_str!("../xmide-plugin.toml")).unwrap();
+        let find = |id: &str| manifest.languages.iter().find(|it| it.id == id).cloned();
+        let (wat, wast) = (find("wat").unwrap(), find("wast").unwrap());
+        assert_eq!(wat.patterns, ["*.wat"]);
+        // Only what it is called differs, and which its files are.
+        let same = LanguageContribution {
+            id: "wast".into(),
+            name: Some("WAST".into()),
+            patterns: vec!["*.wast".into()],
+            ..wat
+        };
+        assert_eq!(wast, same);
+    }
+}

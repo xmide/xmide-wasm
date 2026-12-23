@@ -29,12 +29,27 @@ icon_dark = "wit/icon-dark.svg"
 line_comment = "//"
 block_comment = ["/*", "*/"]
 
-# The text of modules and components, and the scripts of the tests of WebAssembly.
+# The text of modules and components.
 [[contributes.languages]]
 id = "wat"
 name = "WAT"
-patterns = ["*.wat", "*.wast"]
+patterns = ["*.wat"]
 grammar = "wat/grammar.wasm"
+highlights = "wat/highlights.scm"
+icon = "icon.svg"
+icon_dark = "icon-dark.svg"
+line_comment = ";;"
+block_comment = ["(;", ";)"]
+
+# The scripts of the tests of WebAssembly: modules and what is asserted of them. All is as for
+# WAT, but they are not WAT for a language server, which takes a file for one module and finds
+# errors in all of a script.
+[[contributes.languages]]
+id = "wast"
+name = "WAST"
+patterns = ["*.wast"]
+grammar = "wat/grammar.wasm"
+grammar-name = "wat"
 highlights = "wat/highlights.scm"
 icon = "icon.svg"
 icon_dark = "icon-dark.svg"

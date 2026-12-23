@@ -3,11 +3,12 @@
 The plugin of xmide for WebAssembly. With it, these files are coloured:
 
 - WIT, the interfaces of components: `*.wit`.
-- WAT, the text of modules and components: `*.wat`, and `*.wast`, the scripts of the tests of
-  WebAssembly.
+- WAT, the text of modules and components: `*.wat`.
+- WAST, the scripts of the tests of WebAssembly: `*.wast`. They are coloured as WAT, and are a
+  language apart so that a language server for WAT does not take them for modules.
 
 **Toggle Line Comment** (cmd-/) and **Toggle Block Comment** (shift-alt-a) comment out and back
-in: `//` and `/* */` in WIT, `;;` and `(; ;)` in WAT.
+in: `//` and `/* */` in WIT, `;;` and `(; ;)` in WAT and WAST.
 
 `*.wasm` files open in a viewer, which says whether the file is a module or a component and
 lists its sections with their sizes, its imports and its exports, those of a module with their
@@ -41,8 +42,9 @@ XMIDE_PLUGINS_DIR=.. cargo run
 ## What is in it
 
 - `xmide-plugin.toml`: the manifest.
-- `icon.svg`, and `icon-dark.svg` for dark themes: the picture of the plugin and of WAT files.
-- A folder for each language, `wit` and `wat`:
+- `icon.svg`, and `icon-dark.svg` for dark themes: the picture of the plugin and of WAT and WAST
+  files.
+- A folder for each grammar, `wit` and `wat`, which is that of WAST too:
   - `grammar.wasm`: the grammar, the same file for every machine;
   - `highlights.scm`: what to colour, and as what;
   - `icon.svg` and `icon-dark.svg`, in `wit`: the picture of its files;
