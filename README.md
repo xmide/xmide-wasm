@@ -10,9 +10,10 @@ The plugin of xmide for WebAssembly. With it, these files are coloured:
 in: `//` and `/* */` in WIT, `;;` and `(; ;)` in WAT.
 
 `*.wasm` files open in a viewer, which says whether the file is a module or a component and
-lists its sections with their sizes, its imports and its exports. A file that is not valid says
-why, and at which byte. When a build writes the file again, the viewer shows the new one. The
-file is only read, and no program is run: the plugin asks for no capability.
+lists its sections with their sizes, its imports and its exports, those of a module with their
+types. A file that is not valid says why, and at which byte. When a build writes the file again,
+the viewer shows the new one. The file is only read, and no program is run: the plugin asks for
+no capability.
 
 For each language there is a [tree-sitter](https://tree-sitter.github.io) grammar and the query
 that says what to colour. Those and the viewer are in this folder ready to use: nothing has to

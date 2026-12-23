@@ -4,7 +4,8 @@ use std::ops::Range;
 
 use wasmparser::{
     BinaryReaderError, ComponentExternalKind, Encoding, ExternalKind, FuncValidatorAllocations,
-    Parser, Payload, TypeRef, ValidPayload, Validator, WasmFeatures,
+    MemoryType, Parser, Payload, TableType, TypeRef, ValidPayload, Validator, WasmFeatures,
+    types::{CoreTypeId, TypesRef},
 };
 
 #[derive(Debug, Default)]
@@ -46,6 +47,8 @@ pub struct Item {
     pub module: String,
     pub name: String,
     pub kind: &'static str,
+    /// Its type, where it is known.
+    pub ty: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -116,8 +119,9 @@ pub fn read(bytes: &[u8], mut has_time: impl FnMut() -> bool) -> Summary {
             }
             Payload::End(_) => depth -= 1,
             _ if depth == 1 => {
+                let types = validator.as_ref().and_then(|it| it.types(0));
                 // An error here is one the validator has said already.
-                let _ = summary.add(&payload);
+                let _ = summary.add(&payload, types);
             }
             _ => {}
         }
@@ -126,7 +130,8 @@ pub fn read(bytes: &[u8], mut has_time: impl FnMut() -> bool) -> Summary {
 }
 
 impl Summary {
-    fn add(&mut self, payload: &Payload) -> wasmparser::Result<()> {
+    /// `types` are those of the file up to here, if nothing was wrong until now.
+    fn add(&mut self, payload: &Payload, types: Option<TypesRef>) -> wasmparser::Result<()> {
         if let Some((id, range)) = payload.as_section() {
             let (name, count) = section(payload, id);
             self.sections.push(Section { name, count, range });
@@ -135,20 +140,24 @@ impl Summary {
             Payload::ImportSection(imports) => {
                 for import in imports.clone().into_imports() {
                     let import = import?;
+                    let (kind, ty) = import_type(import.ty, types);
                     self.imports.push(Item {
                         module: import.module.into(),
                         name: import.name.into(),
-                        kind: import_kind(import.ty),
+                        kind,
+                        ty,
                     });
                 }
             }
             Payload::ExportSection(exports) => {
                 for export in exports.clone() {
                     let export = export?;
+                    let (kind, ty) = export_type(export.kind, export.index, types);
                     self.exports.push(Item {
                         module: String::new(),
                         name: export.name.into(),
-                        kind: kind(export.kind),
+                        kind,
+                        ty,
                     });
                 }
             }
@@ -204,23 +213,76 @@ fn section(payload: &Payload, id: u8) -> (String, Option<u32>) {
     (name.into(), count)
 }
 
-fn import_kind(ty: TypeRef) -> &'static str {
-    kind(match ty {
-        TypeRef::Func(_) | TypeRef::FuncExact(_) => ExternalKind::Func,
-        TypeRef::Table(_) => ExternalKind::Table,
-        TypeRef::Memory(_) => ExternalKind::Memory,
-        TypeRef::Global(_) => ExternalKind::Global,
-        TypeRef::Tag(_) => ExternalKind::Tag,
-    })
+fn import_type(ty: TypeRef, types: Option<TypesRef>) -> (&'static str, String) {
+    match ty {
+        TypeRef::Func(index) | TypeRef::FuncExact(index) => {
+            let ty = types.map(|it| signature(it, it.core_type_at_in_module(index)));
+            ("function", ty.unwrap_or_default())
+        }
+        TypeRef::Table(ty) => ("table", table(ty)),
+        TypeRef::Memory(ty) => ("memory", memory(ty)),
+        TypeRef::Global(ty) => ("global", global(ty)),
+        TypeRef::Tag(tag) => {
+            let index = tag.func_type_idx;
+            let ty = types.map(|it| signature(it, it.core_type_at_in_module(index)));
+            ("tag", ty.unwrap_or_default())
+        }
+    }
 }
 
-fn kind(kind: ExternalKind) -> &'static str {
-    match kind {
+fn export_type(kind: ExternalKind, index: u32, types: Option<TypesRef>) -> (&'static str, String) {
+    let name = match kind {
         ExternalKind::Func | ExternalKind::FuncExact => "function",
         ExternalKind::Table => "table",
         ExternalKind::Memory => "memory",
         ExternalKind::Global => "global",
         ExternalKind::Tag => "tag",
+    };
+    // The validator has seen that `index` exists.
+    let ty = types.map(|it| match kind {
+        ExternalKind::Func | ExternalKind::FuncExact => signature(it, it.core_function_at(index)),
+        ExternalKind::Table => table(it.table_at(index)),
+        ExternalKind::Memory => memory(it.memory_at(index)),
+        ExternalKind::Global => global(it.global_at(index)),
+        ExternalKind::Tag => signature(it, it.tag_at(index)),
+    });
+    (name, ty.unwrap_or_default())
+}
+
+/// `(i32, i64) -> f32`
+fn signature(types: TypesRef, id: CoreTypeId) -> String {
+    let function = types[id].unwrap_func();
+    let list = |types: &[wasmparser::ValType]| {
+        let types: Vec<_> = types.iter().map(ToString::to_string).collect();
+        types.join(", ")
+    };
+    let params = format!("({})", list(function.params()));
+    match function.results() {
+        [] => params,
+        [one] => format!("{params} -> {one}"),
+        more => format!("{params} -> ({})", list(more)),
+    }
+}
+
+fn table(ty: TableType) -> String {
+    format!("{} {}", limits(ty.initial, ty.maximum), ty.element_type)
+}
+
+fn memory(ty: MemoryType) -> String {
+    let bits = if ty.memory64 { ", 64 bits" } else { "" };
+    let shared = if ty.shared { ", shared" } else { "" };
+    format!("{} pages{bits}{shared}", limits(ty.initial, ty.maximum))
+}
+
+fn global(ty: wasmparser::GlobalType) -> String {
+    let mutable = if ty.mutable { "mut " } else { "" };
+    format!("{mutable}{}", ty.content_type)
+}
+
+fn limits(least: u64, most: Option<u64>) -> String {
+    match most {
+        Some(most) => format!("{least} to {most}"),
+        None => format!("{least} or more"),
     }
 }
 
@@ -237,6 +299,7 @@ fn component_item(name: &str, kind: ComponentExternalKind) -> Item {
         module: String::new(),
         name: name.into(),
         kind,
+        ty: String::new(),
     }
 }
 
@@ -248,9 +311,10 @@ mod tests {
         read(&wat::parse_str(text).unwrap(), || true)
     }
 
-    fn items(items: &[Item]) -> Vec<[&str; 3]> {
+    fn items(items: &[Item]) -> Vec<[&str; 4]> {
         let all = items.iter();
-        all.map(|it| [&*it.module, &*it.name, it.kind]).collect()
+        all.map(|it| [&*it.module, &*it.name, it.kind, &*it.ty])
+            .collect()
     }
 
     #[test]
@@ -271,16 +335,19 @@ mod tests {
         assert_eq!((&summary.problem, summary.unchecked), (&None, 0));
         assert_eq!(
             items(&summary.imports),
-            [["env", "log", "function"], ["env", "e", "tag"],]
+            [
+                ["env", "log", "function", "(i32, i64)"],
+                ["env", "e", "tag", "(i32)"],
+            ]
         );
         assert_eq!(
             items(&summary.exports),
             [
-                ["", "mem", "memory"],
-                ["", "t", "table"],
-                ["", "g", "global"],
-                ["", "add", "function"],
-                ["", "two", "function"],
+                ["", "mem", "memory", "1 to 16 pages"],
+                ["", "t", "table", "2 or more funcref"],
+                ["", "g", "global", "mut i32"],
+                ["", "add", "function", "(i32, i32) -> i32"],
+                ["", "two", "function", "() -> (i32, f64)"],
             ]
         );
         let sections: Vec<_> = summary.sections.iter().map(|it| &*it.name).collect();
@@ -288,6 +355,19 @@ mod tests {
         let code = summary.sections.iter().find(|it| it.name == "code");
         assert_eq!(code.unwrap().count, Some(2));
         assert!(sections.contains(&"custom: note"));
+    }
+
+    #[test]
+    fn after_a_mistake_the_types_are_not_known() {
+        let summary = read_text(
+            r#"(module
+                (import "a" "b" (func (param i32)))
+                (memory (export "m") 1)
+                (global i32 (i64.const 0)))"#,
+        );
+        assert!(summary.problem.is_some());
+        assert_eq!(items(&summary.imports), [["a", "b", "function", "(i32)"]]);
+        assert_eq!(items(&summary.exports), [["", "m", "memory", ""]]);
     }
 
     #[test]
@@ -301,9 +381,9 @@ mod tests {
         );
         assert_eq!(summary.kind, Kind::Component);
         assert_eq!(summary.problem, None);
-        let imports = [["", "wasi:io/poll@0.2.0", "instance"]];
+        let imports = [["", "wasi:io/poll@0.2.0", "instance", ""]];
         assert_eq!(items(&summary.imports), imports);
-        assert_eq!(items(&summary.exports), [["", "go", "function"]]);
+        assert_eq!(items(&summary.exports), [["", "go", "function", ""]]);
         let modules = summary.sections.iter();
         assert_eq!(modules.filter(|it| it.name == "core module").count(), 1);
         assert!(!summary.sections.iter().any(|it| it.name == "code"));

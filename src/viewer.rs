@@ -94,8 +94,11 @@ impl Viewer {
         };
         let row = |item: &crate::summary::Item| {
             let mut row = vec![item.name.clone(), item.kind.into()];
-            if self.has_modules() {
-                row.insert(0, item.module.clone());
+            if self.summary.kind == Kind::Module {
+                row.push(item.ty.clone());
+                if self.list == List::Imports {
+                    row.insert(0, item.module.clone());
+                }
             }
             row
         };
@@ -103,6 +106,7 @@ impl Viewer {
     }
 
     fn table(&self) -> Table {
+        let is_module = self.summary.kind == Kind::Module;
         let columns: &[(&str, Option<u32>)] = match self.list {
             List::Sections => &[
                 ("Section", None),
@@ -110,8 +114,14 @@ impl Viewer {
                 ("Size", Some(110)),
                 ("Starts at", Some(110)),
             ],
-            List::Imports if self.has_modules() => {
-                &[("Module", Some(300)), ("Name", None), ("Kind", Some(110))]
+            List::Imports if is_module => &[
+                ("Module", Some(240)),
+                ("Name", None),
+                ("Kind", Some(90)),
+                ("Type", Some(300)),
+            ],
+            List::Exports if is_module => {
+                &[("Name", None), ("Kind", Some(90)), ("Type", Some(300))]
             }
             List::Imports | List::Exports => &[("Name", None), ("Kind", Some(110))],
         };
@@ -128,11 +138,6 @@ impl Viewer {
             sorted_by: None,
             filterable: false,
         }
-    }
-
-    /// Whether the rows say which module each is from: only the imports of a module have one.
-    fn has_modules(&self) -> bool {
-        self.list == List::Imports && self.summary.kind == Kind::Module
     }
 
     fn count(&self, list: List) -> usize {
@@ -258,14 +263,15 @@ mod tests {
                 "Exports (1)",
                 "Module",
                 "Name",
-                "Kind"
+                "Kind",
+                "Type"
             ]
         );
-        assert_eq!(viewer.rows(0, 100), [["a", "b", "function"]]);
+        assert_eq!(viewer.rows(0, 100), [["a", "b", "function", "()"]]);
         // The same list again, and what is no button.
         assert!(!viewer.click(FIRST_BUTTON + 1) && !viewer.click(TABLE));
         assert!(viewer.click(FIRST_BUTTON + 2));
-        assert_eq!(viewer.rows(0, 100), [["m", "memory"]]);
+        assert_eq!(viewer.rows(0, 100), [["m", "memory", "1 or more pages"]]);
         assert!(viewer.rows(1, 100).is_empty() && viewer.rows(9, 100).is_empty());
     }
 
