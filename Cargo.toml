@@ -13,6 +13,11 @@ crate-type = ["cdylib"]
 wasmparser = { version = "0.264", default-features = false, features = [
     "std", "validate", "features", "component-model", "hash-collections", "simd",
 ] }
+# MIT, among others, the three of them. Write a module as WAT and the interfaces of a component as
+# WIT, with the kind of error they have.
+wasmprinter = { version = "0.264", default-features = false, features = ["component-model"] }
+wit-component = { version = "0.264", default-features = false }
+anyhow = { version = "1", default-features = false, features = ["std"] }
 # The core's repository is a sibling of this one.
 xm_plugin_api = { path = "../ide/crates/xm_plugin_api", features = ["guest"] }
 

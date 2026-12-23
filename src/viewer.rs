@@ -1,8 +1,10 @@
-//! How a file is shown: what it is, and a table with its sections, its imports or its exports.
+//! How a file is shown: what it is, and a table with its sections, its imports or its exports,
+//! or a part of its text.
 
-use xm_plugin_api::guest::view::{Node, NodeId, NodeKind, Table, TableColumn, Tree};
+use xm_plugin_api::guest::view::{Node, NodeId, NodeKind, Table, TableColumn, TextInput, Tree};
 
 use crate::summary::{Kind, Section, Summary};
+use crate::text::{self, PART, Part};
 
 const ROOT: NodeId = 1;
 const ABOUT: NodeId = 2;
@@ -11,23 +13,48 @@ const LISTS: NodeId = 4;
 const TABLE: NodeId = 5;
 /// The button of the first of [`List::ALL`]; the others follow.
 const FIRST_BUTTON: NodeId = 10;
+const FUNCTION: NodeId = 20;
+const FIELD: NodeId = 21;
+const SHOW: NodeId = 22;
+const PLACE: NodeId = 23;
+const LINES: NodeId = 24;
+const PREVIOUS: NodeId = 25;
+const NEXT: NodeId = 26;
+const NOTE: NodeId = 27;
+/// What scrolls, with the text in it. Others for each text, which starts at its top: the IDE
+/// keeps how far a node was scrolled.
+const FIRST_TEXT: NodeId = 100;
 
 #[derive(Clone, Copy, PartialEq)]
 enum List {
     Sections,
     Imports,
     Exports,
+    Wit,
+    Text,
 }
 
 impl List {
-    const ALL: [Self; 3] = [Self::Sections, Self::Imports, Self::Exports];
+    const ALL: [Self; 5] = [
+        Self::Sections,
+        Self::Imports,
+        Self::Exports,
+        Self::Wit,
+        Self::Text,
+    ];
 }
 
 pub struct Viewer {
     summary: Summary,
     list: List,
-    /// Another one each time the rows of the table are others.
+    /// Another one each time the rows of the table, or the text, are others.
     version: u64,
+    /// The part of the text that is shown, once it was written, and its first line.
+    part: Option<Part>,
+    first: usize,
+    /// The function whose text is shown, all if empty, and what is in the field for it.
+    function: String,
+    typed: String,
 }
 
 impl Viewer {
@@ -36,27 +63,84 @@ impl Viewer {
             summary,
             list: List::Sections,
             version: 1,
+            part: None,
+            first: 0,
+            function: String::new(),
+            typed: String::new(),
         }
+    }
+
+    /// Whether a file of this kind has it.
+    fn has(&self, list: List) -> bool {
+        list != List::Wit || self.summary.kind == Kind::Component
     }
 
     /// Takes the place of `old`, which showed the file as it was before.
     pub fn follow(&mut self, old: &Self) {
-        self.list = old.list;
+        if self.has(old.list) {
+            self.list = old.list;
+        }
         self.version = old.version + 1;
+        self.first = old.first;
+        self.function = old.function.clone();
+        self.typed = old.typed.clone();
+    }
+
+    pub fn typed(&mut self, node: NodeId, value: String) {
+        if node == FIELD {
+            self.typed = value;
+        }
+    }
+
+    /// Whether [`Self::write`] is to be called before the tree is shown.
+    pub fn needs_text(&self) -> bool {
+        matches!(self.list, List::Wit | List::Text) && self.part.is_none()
+    }
+
+    /// Writes the part of the text to show, from what is in the file, for as long as
+    /// `has_time` says so.
+    pub fn write(&mut self, bytes: Result<&[u8], String>, mut has_time: impl FnMut() -> bool) {
+        let function = match self.summary.kind {
+            Kind::Module => self.function.as_str(),
+            _ => "",
+        };
+        let mut write = |first| match &bytes {
+            Err(error) => Part {
+                note: Some(error.clone()),
+                ..Part::default()
+            },
+            Ok(bytes) if self.list == List::Wit => text::wit(bytes, first),
+            Ok(bytes) => text::wat(bytes, first, function, &mut has_time),
+        };
+        let mut part = write(self.first);
+        // The file became shorter.
+        if self.first >= part.lines && self.first > 0 {
+            self.first = 0;
+            part = write(0);
+        }
+        self.part = Some(part);
     }
 
     /// Whether the click changed what is shown.
     pub fn click(&mut self, node: NodeId) -> bool {
         let button = node.checked_sub(FIRST_BUTTON);
         let list = button.and_then(|index| List::ALL.get(index as usize));
-        match list {
-            Some(list) if *list != self.list => {
+        match (node, list) {
+            (_, Some(list)) if *list != self.list && self.has(*list) => {
                 self.list = *list;
-                self.version += 1;
-                true
+                self.first = 0;
             }
-            _ => false,
+            (SHOW, _) => {
+                self.function = self.typed.clone();
+                self.first = 0;
+            }
+            (NEXT, _) => self.first += PART,
+            (PREVIOUS, _) => self.first = self.first.saturating_sub(PART),
+            _ => return false,
         }
+        self.part = None;
+        self.version += 1;
+        true
     }
 
     pub fn tree(&self) -> Tree {
@@ -67,17 +151,69 @@ impl Viewer {
         if self.summary.kind != Kind::Unknown {
             let mut buttons = Vec::new();
             for (id, list) in (FIRST_BUTTON..).zip(List::ALL) {
-                buttons.push(id);
-                nodes.push(node(id, NodeKind::Button(self.label(list)), &[]));
+                if self.has(list) {
+                    buttons.push(id);
+                    nodes.push(node(id, NodeKind::Button(self.label(list)), &[]));
+                }
             }
             nodes.push(node(LISTS, NodeKind::Row, &buttons));
-            nodes.push(node(TABLE, NodeKind::Table(self.table()), &[]));
+            match &self.part {
+                Some(part) => self.add_text(part, &mut nodes),
+                None => nodes.push(node(TABLE, NodeKind::Table(self.table()), &[])),
+            }
         }
-        let shown = [ABOUT, PROBLEM, LISTS, TABLE];
+        let text = self.text_node();
+        let shown = [ABOUT, PROBLEM, LISTS, TABLE, FUNCTION, PLACE, NOTE, text];
         let is_there = |id: &NodeId| nodes.iter().any(|node| node.id == *id);
         let children: Vec<_> = shown.into_iter().filter(is_there).collect();
         nodes.push(node(ROOT, NodeKind::Column, &children));
         Tree { root: ROOT, nodes }
+    }
+
+    /// What scrolls the text that is shown now.
+    fn text_node(&self) -> NodeId {
+        FIRST_TEXT + 2 * self.version as NodeId
+    }
+
+    fn add_text(&self, part: &Part, nodes: &mut Vec<Node>) {
+        if self.list == List::Text && self.summary.kind == Kind::Module {
+            let field = TextInput {
+                value: self.typed.clone(),
+                placeholder: Some("Only one function: its number or its name".into()),
+            };
+            nodes.push(node(FIELD, NodeKind::TextInput(field), &[]));
+            nodes.push(node(SHOW, NodeKind::Button("Show".into()), &[]));
+            nodes.push(node(FUNCTION, NodeKind::Row, &[FIELD, SHOW]));
+        }
+        if part.lines > PART {
+            let last = part.lines.min(self.first + PART);
+            let more = if part.note.is_some() { " or more" } else { "" };
+            let lines = format!("Lines {} to {last} of {}{more}", self.first + 1, part.lines);
+            nodes.push(node(LINES, NodeKind::Text(lines), &[]));
+            let mut row = vec![LINES];
+            let (has_previous, has_next) = (self.first > 0, last < part.lines);
+            for (id, label, is_there) in [
+                (PREVIOUS, "Previous", has_previous),
+                (NEXT, "Next", has_next),
+            ] {
+                if is_there {
+                    row.push(id);
+                    nodes.push(node(id, NodeKind::Button(label.into()), &[]));
+                }
+            }
+            nodes.push(node(PLACE, NodeKind::Row, &row));
+        }
+        if let Some(note) = &part.note {
+            nodes.push(node(NOTE, NodeKind::Text(note.clone()), &[]));
+        }
+        if !part.text.is_empty() {
+            // As code in Markdown the IDE colours it, and it can be selected and copied.
+            let language = if self.list == List::Wit { "wit" } else { "wat" };
+            let code = format!("``````{language}\n{}``````", part.text);
+            let scrolling = self.text_node();
+            nodes.push(node(scrolling + 1, NodeKind::Markdown(code), &[]));
+            nodes.push(node(scrolling, NodeKind::List, &[scrolling + 1]));
+        }
     }
 
     /// The rows of the table from `first`, `count` at most.
@@ -91,6 +227,7 @@ impl Viewer {
             }
             List::Imports => &self.summary.imports[places],
             List::Exports => &self.summary.exports[places],
+            List::Wit | List::Text => return Vec::new(),
         };
         let row = |item: &crate::summary::Item| {
             let mut row = vec![item.name.clone(), item.kind.into()];
@@ -124,6 +261,7 @@ impl Viewer {
                 &[("Name", None), ("Kind", Some(90)), ("Type", Some(300))]
             }
             List::Imports | List::Exports => &[("Name", None), ("Kind", Some(110))],
+            List::Wit | List::Text => &[],
         };
         let column = |(title, width): &(&str, Option<u32>)| TableColumn {
             title: (*title).into(),
@@ -145,17 +283,20 @@ impl Viewer {
             List::Sections => self.summary.sections.len(),
             List::Imports => self.summary.imports.len(),
             List::Exports => self.summary.exports.len(),
+            List::Wit | List::Text => 0,
         }
     }
 
     /// What the button of a list says. The one that is shown has a dot.
     fn label(&self, list: List) -> String {
+        let dot = if list == self.list { "● " } else { "" };
         let name = match list {
             List::Sections => "Sections",
             List::Imports => "Imports",
             List::Exports => "Exports",
+            List::Wit => return format!("{dot}WIT"),
+            List::Text => return format!("{dot}Text"),
         };
-        let dot = if list == self.list { "● " } else { "" };
         format!("{dot}{name} ({})", self.count(list))
     }
 
@@ -239,7 +380,9 @@ mod tests {
         let mut shown = Vec::new();
         for node in viewer.tree().nodes {
             match node.kind {
-                NodeKind::Text(text) | NodeKind::Button(text) => shown.push(text),
+                NodeKind::Text(text) | NodeKind::Button(text) | NodeKind::Markdown(text) => {
+                    shown.push(text);
+                }
                 NodeKind::Table(table) => {
                     shown.extend(table.columns.into_iter().map(|it| it.title));
                 }
@@ -261,6 +404,7 @@ mod tests {
                 "Sections (4)",
                 "● Imports (1)",
                 "Exports (1)",
+                "Text",
                 "Module",
                 "Name",
                 "Kind",
@@ -283,6 +427,45 @@ mod tests {
         new.follow(&old);
         assert_eq!(new.rows(0, 1)[0][0], "new");
         assert!(new.version > old.version);
+    }
+
+    #[test]
+    fn the_text_is_shown_in_parts_and_one_function_of_it() {
+        let functions = "(func)".repeat(PART);
+        let text = format!("(module (func $first (nop)) {functions})");
+        let bytes = wat::parse_str(text).unwrap();
+        let mut viewer = Viewer::new(summary::read(&bytes, || true));
+        let mut click = |node| {
+            assert!(viewer.click(node) && viewer.needs_text());
+            viewer.write(Ok(&bytes), || true);
+            shown(&viewer)[4..].to_vec()
+        };
+        // No WIT: it is a module.
+        let first = click(FIRST_BUTTON + 4);
+        assert_eq!(
+            first[..4],
+            ["● Text", "Show", "Lines 1 to 500 of 506", "Next"]
+        );
+        assert!(first[4].starts_with("``````wat\n(module\n"), "{}", first[4]);
+        let second = click(NEXT);
+        assert_eq!(second[2..4], ["Lines 501 to 506 of 506", "Previous"]);
+        assert!(second[4].ends_with("\n)\n``````"), "{}", second[4]);
+
+        viewer.typed(FIELD, "first".into());
+        assert!(viewer.click(SHOW));
+        viewer.write(Ok(&bytes), || true);
+        let one = "``````wat\n  (func $first (;0;) (type 0)\n    nop\n  )\n``````";
+        assert_eq!(shown(&viewer)[4..], ["● Text", "Show", one]);
+        assert!(!viewer.click(FIRST_BUTTON + 3));
+
+        // Built again as a component, which has no such button for the function.
+        let mut new = self::viewer("(component)");
+        new.follow(&viewer);
+        assert!(new.needs_text());
+        new.write(Ok(&wat::parse_str("(component)").unwrap()), || true);
+        assert!(shown(&new)[6].starts_with("``````wat\n(component"));
+        new.write(Err("cannot read it".into()), || true);
+        assert_eq!(shown(&new)[4..], ["WIT", "● Text", "cannot read it"]);
     }
 
     #[test]

@@ -9,29 +9,42 @@ use xm_plugin_api::guest::editor::{self, InstanceId, Request};
 use xm_plugin_api::guest::view::{Event, Patch, RowPage, RowRange, Tree};
 
 mod summary;
+mod text;
 mod viewer;
 
 use viewer::Viewer;
 
-/// How long the code of a file is checked. The IDE gives each call five seconds, and stops the
-/// plugin after them.
-const CHECKING: Duration = Duration::from_secs(2);
+/// How long the code of a file is checked, and how long its text is written. The IDE gives each
+/// call five seconds, and stops the plugin after them.
+const AT_MOST: Duration = Duration::from_secs(2);
 
 /// The open tabs.
 static VIEWERS: Mutex<Vec<(InstanceId, Viewer)>> = Mutex::new(Vec::new());
 
 struct WasmPlugin;
 
-fn read(instance: InstanceId) -> Result<Viewer, String> {
-    let bytes = editor::read_file(instance)?;
+/// Says for how long there is time, from now.
+fn time() -> impl FnMut() -> bool {
     let start = Instant::now();
-    let summary = summary::read(&bytes, || start.elapsed() < CHECKING);
-    Ok(Viewer::new(summary))
+    move || start.elapsed() < AT_MOST
+}
+
+/// Reads the file. What is shown is what `old` showed of it as it was before.
+fn read(instance: InstanceId, old: Option<&Viewer>) -> Result<Viewer, String> {
+    let bytes = editor::read_file(instance)?;
+    let mut viewer = Viewer::new(summary::read(&bytes, time()));
+    if let Some(old) = old {
+        viewer.follow(old);
+    }
+    if viewer.needs_text() {
+        viewer.write(Ok(&bytes), time());
+    }
+    Ok(viewer)
 }
 
 impl Plugin for WasmPlugin {
     fn open_editor(_: String, instance: InstanceId, _: String) -> Tree {
-        match read(instance) {
+        match read(instance, None) {
             Ok(viewer) => {
                 let tree = viewer.tree();
                 VIEWERS.lock().unwrap().push((instance, viewer));
@@ -49,6 +62,11 @@ impl Plugin for WasmPlugin {
         match event {
             Event::Click(node) => {
                 if viewer.click(node) {
+                    // Read again: a file can be too large to keep it.
+                    if viewer.needs_text() {
+                        let bytes = editor::read_file(instance);
+                        viewer.write(bytes.as_deref().map_err(String::clone), time());
+                    }
                     editor::update(instance, &[Patch::SetTree(viewer.tree())]);
                 }
             }
@@ -56,6 +74,7 @@ impl Plugin for WasmPlugin {
                 let rows = viewer.rows(first, count);
                 editor::update(instance, &[Patch::SetRows(RowPage { node, first, rows })]);
             }
+            Event::InputChanged(input) => viewer.typed(input.node, input.value),
             _ => {}
         }
     }
@@ -64,19 +83,14 @@ impl Plugin for WasmPlugin {
         if request != Request::Reload {
             return Ok(());
         }
-        let mut viewer = read(instance)?;
         let mut viewers = VIEWERS.lock().unwrap();
-        match viewers.iter_mut().find(|(open, _)| *open == instance) {
-            Some((_, old)) => {
-                viewer.follow(old);
-                editor::update(instance, &[Patch::SetTree(viewer.tree())]);
-                *old = viewer;
-            }
+        let old = viewers.iter_mut().find(|(open, _)| *open == instance);
+        let viewer = read(instance, old.as_ref().map(|(_, old)| old))?;
+        editor::update(instance, &[Patch::SetTree(viewer.tree())]);
+        match old {
+            Some((_, old)) => *old = viewer,
             // It could not be read before.
-            None => {
-                editor::update(instance, &[Patch::SetTree(viewer.tree())]);
-                viewers.push((instance, viewer));
-            }
+            None => viewers.push((instance, viewer)),
         }
         Ok(())
     }

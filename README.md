@@ -15,6 +15,11 @@ types. A file that is not valid says why, and at which byte. When a build writes
 the viewer shows the new one. The file is only read, and no program is run: the plugin asks for
 no capability.
 
+**WIT** shows the interfaces of a component, and **Text** the WAT of any file, coloured and in
+parts of 500 lines. A click in the text and cmd-A, cmd-C copy the part. Lines of more than 400
+bytes, such as those of the data, are cut and end in `…`. For a module, the field above the
+text shows one function alone: write its number, its name or the name it is exported by.
+
 For each language there is a [tree-sitter](https://tree-sitter.github.io) grammar and the query
 that says what to colour. Those and the viewer are in this folder ready to use: nothing has to
 be built.
@@ -42,6 +47,8 @@ XMIDE_PLUGINS_DIR=.. cargo run
 - `viewer.wasm`: the viewer, built from `src` with `./build.sh viewer`:
   - `src/summary.rs`: what is in a file, read with
     [wasmparser](https://github.com/bytecodealliance/wasm-tools) (MIT, among others);
+  - `src/text.rs`: its text, written with wasmprinter and wit-component, of the same project and
+    under the same licences;
   - `src/viewer.rs`: how it is shown;
   - `src/lib.rs`: the calls of the IDE.
 - `build.sh`: builds the viewer or a grammar again. It says what it needs.
@@ -59,8 +66,11 @@ cargo test
 ## Large files
 
 The code of a file is checked for two seconds at most, and the viewer says how many functions
-were left. xmide gives a plugin files of 128 MB at most, and of 50 MB from another machine: for
-a larger one the viewer says its size and the limit.
+were left. Its text is written for two seconds at most too, which is some millions of lines; one
+function of a module is found wherever it is.
+
+xmide gives a plugin files of 128 MB at most, and of 50 MB from another machine: for a larger
+one the viewer says its size and the limit.
 
 ## The grammars
 
