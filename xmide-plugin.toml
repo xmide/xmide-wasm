@@ -1,9 +1,17 @@
-# The languages of WebAssembly. No entry: the plugin has no code. The IDE colours the files
-# with the grammar and the query of each language.
+# The languages of WebAssembly, which the IDE colours with the grammar and the query of each,
+# and a viewer of .wasm files, which is the plugin's code. It asks for no capability, and that
+# is to stay so: what runs programs is in another plugin, xmide-wasm-tools (decision-77).
 id = "xmide.wasm"
 name = "WebAssembly"
 version = "0.1.0"
 api_version = "0.1"
+# Built by `./build.sh viewer`.
+entry = "viewer.wasm"
+
+[[contributes.editors]]
+id = "viewer"
+title = "WebAssembly Viewer"
+patterns = ["*.wasm"]
 
 # The interfaces of components.
 [[contributes.languages]]

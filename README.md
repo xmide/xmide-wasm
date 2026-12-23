@@ -9,9 +9,14 @@ The plugin of xmide for WebAssembly. With it, these files are coloured:
 **Toggle Line Comment** (cmd-/) and **Toggle Block Comment** (shift-alt-a) comment out and back
 in: `//` and `/* */` in WIT, `;;` and `(; ;)` in WAT.
 
-It has no code: it is a manifest, and for each language a
-[tree-sitter](https://tree-sitter.github.io) grammar and the query that says what to colour,
-all in this folder and ready to use. Nothing has to be built.
+`*.wasm` files open in a viewer, which says whether the file is a module or a component and
+lists its sections with their sizes, its imports and its exports. A file that is not valid says
+why, and at which byte. When a build writes the file again, the viewer shows the new one. The
+file is only read, and no program is run: the plugin asks for no capability.
+
+For each language there is a [tree-sitter](https://tree-sitter.github.io) grammar and the query
+that says what to colour. Those and the viewer are in this folder ready to use: nothing has to
+be built.
 
 ## Install
 
@@ -33,7 +38,28 @@ XMIDE_PLUGINS_DIR=.. cargo run
   - `highlights.scm`: what to colour, and as what;
   - `LICENSE`, in `wit`: the licence of the grammar, and of the query it comes with;
   - `grammar.js` and `scanner.c`, in `wat`: what its grammar is built from.
-- `build.sh`: builds a grammar again, for another version of it. It says what it needs.
+- `viewer.wasm`: the viewer, built from `src` with `./build.sh viewer`:
+  - `src/summary.rs`: what is in a file, read with
+    [wasmparser](https://github.com/bytecodealliance/wasm-tools) (MIT, among others);
+  - `src/viewer.rs`: how it is shown;
+  - `src/lib.rs`: the calls of the IDE.
+- `build.sh`: builds the viewer or a grammar again. It says what it needs.
+
+After a change in `src`, build the viewer again and commit `viewer.wasm` with it. The build
+needs xmide's own repository, `ide/`, beside this one: the plugin API comes from there. The
+checks:
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## Large files
+
+The code of a file is checked for two seconds at most, and the viewer says how many functions
+were left. A file of 200 MB opens; from about 250 MB on it does not fit in the memory the IDE
+gives a plugin, and the viewer stops until **Plugins: Reload Plugins**.
 
 ## The grammars
 
