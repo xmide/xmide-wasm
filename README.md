@@ -59,8 +59,8 @@ cargo test
 ## Large files
 
 The code of a file is checked for two seconds at most, and the viewer says how many functions
-were left. A file of 200 MB opens; from about 250 MB on it does not fit in the memory the IDE
-gives a plugin, and the viewer stops until **Plugins: Reload Plugins**.
+were left. xmide gives a plugin files of 128 MB at most, and of 50 MB from another machine: for
+a larger one the viewer says its size and the limit.
 
 ## The grammars
 
