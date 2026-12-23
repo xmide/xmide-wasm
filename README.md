@@ -27,6 +27,15 @@ For each language there is a [tree-sitter](https://tree-sitter.github.io) gramma
 that says what to colour. Those and the viewer are in this folder ready to use: nothing has to
 be built.
 
+## Errors, completion and more
+
+These come from another plugin, [xmide-wasm-tools](https://github.com/xmide/wasm-language-tools).
+With it, a WAT file has errors and warnings, hover, completion, go to definition, rename and
+formatting. Running with wasmtime is to come there too.
+
+It is apart because it runs programs, which you install yourself: its README says which. This one
+runs none. Install both to have the colours as well: neither needs the other.
+
 ## Install
 
 In xmide, run **Plugins: Install from Folder...** from the command palette and choose this
