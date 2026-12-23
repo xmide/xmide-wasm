@@ -4,7 +4,8 @@ use std::ops::Range;
 
 use wasmparser::{
     BinaryReaderError, ComponentExternalKind, Encoding, ExternalKind, FuncValidatorAllocations,
-    MemoryType, Parser, Payload, TableType, TypeRef, ValidPayload, Validator, WasmFeatures,
+    KnownCustom, MemoryType, Name, Parser, Payload, TableType, TypeRef, ValidPayload, Validator,
+    WasmFeatures,
     types::{CoreTypeId, TypesRef},
 };
 
@@ -16,6 +17,8 @@ pub struct Summary {
     pub sections: Vec<Section>,
     pub imports: Vec<Item>,
     pub exports: Vec<Item>,
+    /// Those of a component, and of the components inside it.
+    pub modules: Vec<Module>,
     /// The first thing that is wrong. The rest is what could be read all the same.
     pub problem: Option<Problem>,
     /// Functions whose code was not checked, for lack of time.
@@ -37,6 +40,15 @@ pub struct Section {
     /// How many things are in it, if it is a list.
     pub count: Option<u32>,
     /// Where its contents are in the file.
+    pub range: Range<u64>,
+}
+
+/// A module inside a component.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Module {
+    /// Empty if it has none.
+    pub name: String,
+    /// Where it is in the file.
     pub range: Range<u64>,
 }
 
@@ -107,6 +119,7 @@ pub fn read(bytes: &[u8], mut has_time: impl FnMut() -> bool) -> Summary {
             validator = None;
         }
 
+        summary.add_module(&payload);
         match &payload {
             Payload::Version { encoding, .. } => {
                 if depth == 0 {
@@ -130,6 +143,29 @@ pub fn read(bytes: &[u8], mut has_time: impl FnMut() -> bool) -> Summary {
 }
 
 impl Summary {
+    /// Takes the start of a module, and the name it has, which is said inside it.
+    fn add_module(&mut self, payload: &Payload) {
+        if let Payload::ModuleSection {
+            unchecked_range, ..
+        } = payload
+        {
+            self.modules.push(Module {
+                name: String::new(),
+                range: unchecked_range.clone(),
+            });
+        }
+        // The names of a component are in a section of another kind.
+        if let (Some(module), Payload::CustomSection(section)) = (self.modules.last_mut(), payload)
+            && let KnownCustom::Name(names) = section.as_known()
+        {
+            for name in names.into_iter().map_while(Result::ok) {
+                if let Name::Module { name, .. } = name {
+                    module.name = name.into();
+                }
+            }
+        }
+    }
+
     /// `types` are those of the file up to here, if nothing was wrong until now.
     fn add(&mut self, payload: &Payload, types: Option<TypesRef>) -> wasmparser::Result<()> {
         if let Some((id, range)) = payload.as_section() {

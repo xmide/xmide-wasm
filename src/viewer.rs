@@ -3,7 +3,7 @@
 
 use xm_plugin_api::guest::view::{Node, NodeId, NodeKind, Table, TableColumn, TextInput, Tree};
 
-use crate::summary::{Kind, Section, Summary};
+use crate::summary::{Kind, Module, Section, Summary};
 use crate::text::{self, PART, Part};
 
 const ROOT: NodeId = 1;
@@ -11,6 +11,7 @@ const ABOUT: NodeId = 2;
 const PROBLEM: NodeId = 3;
 const LISTS: NodeId = 4;
 const TABLE: NodeId = 5;
+const MODULES: NodeId = 6;
 /// The button of the first of [`List::ALL`]; the others follow.
 const FIRST_BUTTON: NodeId = 10;
 const FUNCTION: NodeId = 20;
@@ -21,24 +22,31 @@ const LINES: NodeId = 24;
 const PREVIOUS: NodeId = 25;
 const NEXT: NodeId = 26;
 const NOTE: NodeId = 27;
+const MODULE: NodeId = 28;
+const MODULE_NAME: NodeId = 29;
+const WHOLE: NodeId = 30;
 /// What scrolls, with the text in it. Others for each text, which starts at its top: the IDE
 /// keeps how far a node was scrolled.
 const FIRST_TEXT: NodeId = 100;
+/// The first item of the list of modules, far from the ones above.
+const FIRST_MODULE: NodeId = 1 << 31;
 
 #[derive(Clone, Copy, PartialEq)]
 enum List {
     Sections,
     Imports,
     Exports,
+    Modules,
     Wit,
     Text,
 }
 
 impl List {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Sections,
         Self::Imports,
         Self::Exports,
+        Self::Modules,
         Self::Wit,
         Self::Text,
     ];
@@ -52,6 +60,8 @@ pub struct Viewer {
     /// The part of the text that is shown, once it was written, and its first line.
     part: Option<Part>,
     first: usize,
+    /// Which of the modules of a component the text is of, if not of all of it.
+    module: Option<usize>,
     /// The function whose text is shown, all if empty, and what is in the field for it.
     function: String,
     typed: String,
@@ -65,6 +75,7 @@ impl Viewer {
             version: 1,
             part: None,
             first: 0,
+            module: None,
             function: String::new(),
             typed: String::new(),
         }
@@ -72,7 +83,7 @@ impl Viewer {
 
     /// Whether a file of this kind has it.
     fn has(&self, list: List) -> bool {
-        list != List::Wit || self.summary.kind == Kind::Component
+        !matches!(list, List::Modules | List::Wit) || self.summary.kind == Kind::Component
     }
 
     /// Takes the place of `old`, which showed the file as it was before.
@@ -81,6 +92,13 @@ impl Viewer {
             self.list = old.list;
         }
         self.version = old.version + 1;
+        // The same module, unless it is gone: another one would be a surprise.
+        let name =
+            |viewer: &Self, index: usize| Some(viewer.summary.modules.get(index)?.name.clone());
+        self.module = old.module.filter(|it| name(self, *it) == name(old, *it));
+        if self.module != old.module {
+            return;
+        }
         self.first = old.first;
         self.function = old.function.clone();
         self.typed = old.typed.clone();
@@ -100,10 +118,16 @@ impl Viewer {
     /// Writes the part of the text to show, from what is in the file, for as long as
     /// `has_time` says so.
     pub fn write(&mut self, bytes: Result<&[u8], String>, mut has_time: impl FnMut() -> bool) {
-        let function = match self.summary.kind {
-            Kind::Module => self.function.as_str(),
-            _ => "",
+        let function = match self.is_of_module() {
+            true => self.function.as_str(),
+            false => "",
         };
+        let bytes = bytes.and_then(|bytes| match self.chosen() {
+            None => Ok(bytes),
+            Some(Module { range, .. }) => bytes
+                .get(range.start as usize..range.end as usize)
+                .ok_or_else(|| "The file ends before the end of this module.".into()),
+        });
         let mut write = |first| match &bytes {
             Err(error) => Part {
                 note: Some(error.clone()),
@@ -130,6 +154,15 @@ impl Viewer {
                 self.list = *list;
                 self.first = 0;
             }
+            (FIRST_MODULE.., _) => {
+                let index = (node - FIRST_MODULE) as usize;
+                if index >= self.summary.modules.len() {
+                    return false;
+                }
+                self.list = List::Text;
+                self.choose(Some(index));
+            }
+            (WHOLE, _) => self.choose(None),
             (SHOW, _) => {
                 self.function = self.typed.clone();
                 self.first = 0;
@@ -141,6 +174,26 @@ impl Viewer {
         self.part = None;
         self.version += 1;
         true
+    }
+
+    /// Shows the text of a module of the component, or of all of it, from its start.
+    fn choose(&mut self, module: Option<usize>) {
+        self.module = module;
+        self.first = 0;
+        self.function.clear();
+        self.typed.clear();
+    }
+
+    /// The module of the component whose text is shown. The WIT is always of all of it.
+    fn chosen(&self) -> Option<&Module> {
+        let index = self.module.filter(|_| self.list == List::Text)?;
+        self.summary.modules.get(index)
+    }
+
+    /// Whether the text is of one module, so that a number says which function is meant.
+    fn is_of_module(&self) -> bool {
+        let is_text = self.list == List::Text;
+        is_text && (self.summary.kind == Kind::Module || self.chosen().is_some())
     }
 
     pub fn tree(&self) -> Tree {
@@ -159,11 +212,14 @@ impl Viewer {
             nodes.push(node(LISTS, NodeKind::Row, &buttons));
             match &self.part {
                 Some(part) => self.add_text(part, &mut nodes),
+                None if self.list == List::Modules => self.add_modules(&mut nodes),
                 None => nodes.push(node(TABLE, NodeKind::Table(self.table()), &[])),
             }
         }
         let text = self.text_node();
-        let shown = [ABOUT, PROBLEM, LISTS, TABLE, FUNCTION, PLACE, NOTE, text];
+        let shown = [
+            ABOUT, PROBLEM, LISTS, TABLE, MODULES, MODULE, FUNCTION, PLACE, NOTE, text,
+        ];
         let is_there = |id: &NodeId| nodes.iter().any(|node| node.id == *id);
         let children: Vec<_> = shown.into_iter().filter(is_there).collect();
         nodes.push(node(ROOT, NodeKind::Column, &children));
@@ -175,8 +231,25 @@ impl Viewer {
         FIRST_TEXT + 2 * self.version as NodeId
     }
 
+    fn add_modules(&self, nodes: &mut Vec<Node>) {
+        let mut items = Vec::new();
+        for (id, module) in (FIRST_MODULE..).zip(&self.summary.modules) {
+            let text = format!("{}, at {:#x}", describe(module), module.range.start);
+            nodes.push(node(id, NodeKind::Text(text), &[]));
+            items.push(id);
+        }
+        nodes.push(node(MODULES, NodeKind::List, &items));
+    }
+
     fn add_text(&self, part: &Part, nodes: &mut Vec<Node>) {
-        if self.list == List::Text && self.summary.kind == Kind::Module {
+        if let Some(module) = self.chosen() {
+            let name = NodeKind::Text(format!("Module {}", describe(module)));
+            nodes.push(node(MODULE_NAME, name, &[]));
+            let whole = NodeKind::Button("Whole Component".into());
+            nodes.push(node(WHOLE, whole, &[]));
+            nodes.push(node(MODULE, NodeKind::Row, &[MODULE_NAME, WHOLE]));
+        }
+        if self.is_of_module() {
             let field = TextInput {
                 value: self.typed.clone(),
                 placeholder: Some("Only one function: its number or its name".into()),
@@ -227,7 +300,7 @@ impl Viewer {
             }
             List::Imports => &self.summary.imports[places],
             List::Exports => &self.summary.exports[places],
-            List::Wit | List::Text => return Vec::new(),
+            List::Modules | List::Wit | List::Text => return Vec::new(),
         };
         let row = |item: &crate::summary::Item| {
             let mut row = vec![item.name.clone(), item.kind.into()];
@@ -261,7 +334,7 @@ impl Viewer {
                 &[("Name", None), ("Kind", Some(90)), ("Type", Some(300))]
             }
             List::Imports | List::Exports => &[("Name", None), ("Kind", Some(110))],
-            List::Wit | List::Text => &[],
+            List::Modules | List::Wit | List::Text => &[],
         };
         let column = |(title, width): &(&str, Option<u32>)| TableColumn {
             title: (*title).into(),
@@ -283,6 +356,7 @@ impl Viewer {
             List::Sections => self.summary.sections.len(),
             List::Imports => self.summary.imports.len(),
             List::Exports => self.summary.exports.len(),
+            List::Modules => self.summary.modules.len(),
             List::Wit | List::Text => 0,
         }
     }
@@ -294,6 +368,7 @@ impl Viewer {
             List::Sections => "Sections",
             List::Imports => "Imports",
             List::Exports => "Exports",
+            List::Modules => "Modules",
             List::Wit => return format!("{dot}WIT"),
             List::Text => return format!("{dot}Text"),
         };
@@ -339,6 +414,14 @@ pub fn message(text: String) -> Tree {
         root: ROOT,
         nodes: vec![node(ROOT, NodeKind::Text(text), &[])],
     }
+}
+
+fn describe(module: &Module) -> String {
+    let name = match module.name.as_str() {
+        "" => "without a name",
+        name => name,
+    };
+    format!("{name}, {}", size(module.range.end - module.range.start))
 }
 
 fn section(section: &Section) -> Vec<String> {
@@ -441,7 +524,7 @@ mod tests {
             shown(&viewer)[4..].to_vec()
         };
         // No WIT: it is a module.
-        let first = click(FIRST_BUTTON + 4);
+        let first = click(FIRST_BUTTON + 5);
         assert_eq!(
             first[..4],
             ["● Text", "Show", "Lines 1 to 500 of 506", "Next"]
@@ -456,16 +539,78 @@ mod tests {
         viewer.write(Ok(&bytes), || true);
         let one = "``````wat\n  (func $first (;0;) (type 0)\n    nop\n  )\n``````";
         assert_eq!(shown(&viewer)[4..], ["● Text", "Show", one]);
-        assert!(!viewer.click(FIRST_BUTTON + 3));
+        assert!(!viewer.click(FIRST_BUTTON + 3) && !viewer.click(FIRST_BUTTON + 4));
 
         // Built again as a component, which has no such button for the function.
         let mut new = self::viewer("(component)");
         new.follow(&viewer);
         assert!(new.needs_text());
         new.write(Ok(&wat::parse_str("(component)").unwrap()), || true);
-        assert!(shown(&new)[6].starts_with("``````wat\n(component"));
+        assert!(shown(&new)[7].starts_with("``````wat\n(component"));
         new.write(Err("cannot read it".into()), || true);
-        assert_eq!(shown(&new)[4..], ["WIT", "● Text", "cannot read it"]);
+        let expected = ["Modules (0)", "WIT", "● Text", "cannot read it"];
+        assert_eq!(shown(&new)[4..], expected);
+    }
+
+    #[test]
+    fn a_module_of_a_component_is_chosen_and_then_a_function_of_it() {
+        let parse = |second: &str| {
+            let text = format!(
+                r#"(component
+                    (core module $one (func $f (nop)))
+                    (component (core module ${second} (func $f (drop (i32.const 2)))))
+                    (core module (func)))"#
+            );
+            let bytes = wat::parse_str(text).unwrap();
+            (Viewer::new(summary::read(&bytes, || true)), bytes)
+        };
+        let (mut viewer, bytes) = parse("two");
+        assert!(viewer.click(FIRST_BUTTON + 3) && !viewer.needs_text());
+        let list = shown(&viewer);
+        assert_eq!(list[4], "● Modules (3)");
+        assert!(list[7].starts_with("one, ") && list[8].starts_with("two, "));
+        assert!(list[9].starts_with("without a name, "), "{list:?}");
+        assert!(!viewer.click(FIRST_MODULE + 3));
+
+        let mut click = |node| {
+            assert!(viewer.click(node) && viewer.needs_text());
+            viewer.write(Ok(&bytes), || true);
+            shown(&viewer)[6..].to_vec()
+        };
+        let two = click(FIRST_MODULE + 1);
+        assert!(two[1].starts_with("Module two, "), "{two:?}");
+        assert_eq!(two[2..4], ["Whole Component", "Show"]);
+        assert!(
+            two[4].starts_with("``````wat\n(module $two\n"),
+            "{}",
+            two[4]
+        );
+        viewer.typed(FIELD, "f".into());
+        let mut click = |node| {
+            assert!(viewer.click(node) && viewer.needs_text());
+            viewer.write(Ok(&bytes), || true);
+            shown(&viewer)[6..].to_vec()
+        };
+        let function = click(SHOW).pop().unwrap();
+        assert!(function.starts_with("``````wat\n  (func $f (;0;)"));
+        assert!(function.contains("i32.const 2"), "{function}");
+
+        // Built again: the same function, or the whole if there is no such module.
+        let (mut same, bytes_of_same) = parse("two");
+        same.follow(&viewer);
+        same.write(Ok(&bytes_of_same), || true);
+        assert_eq!(shown(&same).pop().unwrap(), function);
+        // The file ends before the module does.
+        same.write(Ok(&bytes_of_same[..20]), || true);
+        assert!(shown(&same).pop().unwrap().starts_with("The file ends"));
+        let (mut other, bytes_of_other) = parse("three");
+        other.follow(&viewer);
+        other.write(Ok(&bytes_of_other), || true);
+        assert!(shown(&other)[7].starts_with("``````wat\n(component"));
+
+        assert!(viewer.click(WHOLE));
+        viewer.write(Ok(&bytes), || true);
+        assert!(shown(&viewer)[7].starts_with("``````wat\n(component"));
     }
 
     #[test]

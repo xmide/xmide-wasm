@@ -18,7 +18,9 @@ no capability.
 **WIT** shows the interfaces of a component, and **Text** the WAT of any file, coloured and in
 parts of 500 lines. A click in the text and cmd-A, cmd-C copy the part. Lines of more than 400
 bytes, such as those of the data, are cut and end in `…`. For a module, the field above the
-text shows one function alone: write its number, its name or the name it is exported by.
+text shows one function alone: write its number, its name or the name it is exported by. The
+code of a component is in the modules inside it: **Modules** lists them, and a click on one shows
+its text, with the same field.
 
 For each language there is a [tree-sitter](https://tree-sitter.github.io) grammar and the query
 that says what to colour. Those and the viewer are in this folder ready to use: nothing has to
