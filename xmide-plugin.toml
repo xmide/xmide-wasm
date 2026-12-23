@@ -15,3 +15,13 @@ highlights = "wit/highlights.scm"
 # How comments are written, for commenting out and back in.
 line_comment = "//"
 block_comment = ["/*", "*/"]
+
+# The text of modules and components, and the scripts of the tests of WebAssembly.
+[[contributes.languages]]
+id = "wat"
+name = "WAT"
+patterns = ["*.wat", "*.wast"]
+grammar = "wat/grammar.wasm"
+highlights = "wat/highlights.scm"
+line_comment = ";;"
+block_comment = ["(;", ";)"]
