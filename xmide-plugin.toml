@@ -7,6 +7,9 @@ version = "0.1.0"
 api_version = "0.1"
 # Built by `./build.sh viewer`.
 entry = "viewer.wasm"
+# The logo of WebAssembly: see "The pictures" in README.md.
+icon = "icon.svg"
+icon_dark = "icon-dark.svg"
 
 [[contributes.editors]]
 id = "viewer"
@@ -20,6 +23,8 @@ name = "WIT"
 patterns = ["*.wit"]
 grammar = "wit/grammar.wasm"
 highlights = "wit/highlights.scm"
+icon = "wit/icon.svg"
+icon_dark = "wit/icon-dark.svg"
 # How comments are written, for commenting out and back in.
 line_comment = "//"
 block_comment = ["/*", "*/"]
@@ -31,5 +36,7 @@ name = "WAT"
 patterns = ["*.wat", "*.wast"]
 grammar = "wat/grammar.wasm"
 highlights = "wat/highlights.scm"
+icon = "icon.svg"
+icon_dark = "icon-dark.svg"
 line_comment = ";;"
 block_comment = ["(;", ";)"]

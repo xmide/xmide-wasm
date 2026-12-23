@@ -41,9 +41,11 @@ XMIDE_PLUGINS_DIR=.. cargo run
 ## What is in it
 
 - `xmide-plugin.toml`: the manifest.
+- `icon.svg`, and `icon-dark.svg` for dark themes: the picture of the plugin and of WAT files.
 - A folder for each language, `wit` and `wat`:
   - `grammar.wasm`: the grammar, the same file for every machine;
   - `highlights.scm`: what to colour, and as what;
+  - `icon.svg` and `icon-dark.svg`, in `wit`: the picture of its files;
   - `LICENSE`, in `wit`: the licence of the grammar, and of the query it comes with;
   - `grammar.js` and `scanner.c`, in `wat`: what its grammar is built from.
 - `viewer.wasm`: the viewer, built from `src` with `./build.sh viewer`:
@@ -87,3 +89,14 @@ one the viewer says its size and the limit.
   new instruction is coloured as the others. A new keyword or type is too, until it is added
   to the lists in `wat/highlights.scm`. The parser is made by
   [tree-sitter](https://github.com/tree-sitter/tree-sitter) 0.27.3, whose licence is MIT.
+
+## The pictures
+
+- `icon.svg` is the [logo of WebAssembly](https://github.com/WebAssembly/web-assembly-logo),
+  `dist/icon/web-assembly-icon.svg` at the commit `ebac6b0973efcaae12e01364019151fd06c83aad`,
+  unchanged. Carlos Baraza drew it and gave it to everybody with
+  [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). In `icon-dark.svg` only its
+  colour was changed, to a lighter purple. It is here to say that the plugin is for
+  WebAssembly, whose project has not made or endorsed it.
+- `wit/icon.svg` and `wit/icon-dark.svg` are ours: a piece that fits others, as components do
+  by their interfaces.
