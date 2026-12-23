@@ -1,0 +1,17 @@
+# The languages of WebAssembly. No entry: the plugin has no code. The IDE colours the files
+# with the grammar and the query of each language.
+id = "xmide.wasm"
+name = "WebAssembly"
+version = "0.1.0"
+api_version = "0.1"
+
+# The interfaces of components.
+[[contributes.languages]]
+id = "wit"
+name = "WIT"
+patterns = ["*.wit"]
+grammar = "wit/grammar.wasm"
+highlights = "wit/highlights.scm"
+# How comments are written, for commenting out and back in.
+line_comment = "//"
+block_comment = ["/*", "*/"]
